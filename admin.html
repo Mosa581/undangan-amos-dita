@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Konfirmasi Hadiah</title>
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <meta name="theme-color" content="#FBF6EC">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="assets/css/tailwind.css">
+    <style>
+        body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+        [hidden] { display: none !important; }
+    </style>
+</head>
+<body class="bg-paper text-ink min-h-screen">
+<main class="max-w-5xl mx-auto px-4 py-8">
+    <header class="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <h1 class="text-xl tracking-wide">Konfirmasi Hadiah (Admin)</h1>
+        <button id="logout" type="button" hidden class="min-h-[44px] border border-ink text-ink text-[11px] uppercase tracking-[0.2em] px-6">Keluar</button>
+    </header>
+
+    <p id="status" role="status" aria-live="polite" tabindex="-1" class="min-h-[1.5rem] text-sm mb-4"></p>
+
+    <section id="login-panel" aria-label="Masuk admin" class="max-w-md">
+        <form id="login-form" autocomplete="off" class="space-y-4">
+            <div>
+                <label for="token" class="block text-sm mb-1">Token admin</label>
+                <input id="token" name="token" type="password" autocomplete="off" required
+                       class="w-full min-h-[44px] border border-line bg-white px-3">
+            </div>
+            <label class="flex items-center gap-2 text-sm min-h-[44px]">
+                <input id="remember" type="checkbox" class="w-5 h-5">
+                <span>Ingat selama sesi tab ini</span>
+            </label>
+            <button id="login-btn" type="submit" class="min-h-[44px] border border-ink text-ink text-[11px] uppercase tracking-[0.2em] px-6">Masuk</button>
+        </form>
+    </section>
+
+    <section id="list-panel" aria-label="Daftar konfirmasi hadiah" hidden>
+        <div class="flex flex-wrap items-end gap-3 mb-4">
+            <div>
+                <label for="filter" class="block text-sm mb-1">Filter status</label>
+                <select id="filter" class="min-h-[44px] border border-line bg-white px-3">
+                    <option value="all">Semua</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Verified">Verified</option>
+                    <option value="Rejected">Rejected</option>
+                </select>
+            </div>
+            <div>
+                <label for="reviewer" class="block text-sm mb-1">Label peninjau (opsional)</label>
+                <input id="reviewer" type="text" maxlength="30" autocomplete="off" class="min-h-[44px] border border-line bg-white px-3 w-full">
+            </div>
+            <button id="refresh" type="button" class="min-h-[44px] border border-ink text-ink text-[11px] uppercase tracking-[0.2em] px-6">Refresh</button>
+        </div>
+        <p id="counts" class="text-sm mb-4"></p>
+        <ul id="rows" class="grid gap-4 md:grid-cols-2 list-none p-0"></ul>
+        <p id="empty" class="text-sm text-stone" hidden>Belum ada konfirmasi.</p>
+        <button id="more" type="button" hidden class="mt-4 min-h-[44px] border border-ink text-ink text-[11px] uppercase tracking-[0.2em] px-6 disabled:opacity-50">Muat lebih banyak</button>
+    </section>
+</main>
+
+<div id="proof-modal" role="dialog" aria-modal="true" aria-label="Bukti transfer" hidden
+     class="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+    <div class="bg-white p-4 max-w-full max-h-full overflow-auto">
+        <img id="proof-img" alt="Bukti transfer" class="max-w-full max-h-[70vh] mx-auto block">
+        <button id="proof-close" type="button" class="mt-4 min-h-[44px] border border-ink text-ink text-[11px] uppercase tracking-[0.2em] px-6">Tutup</button>
+    </div>
+</div>
+
+<script>
+    // CONFIG. URL ini harus deployment yang menjalankan Code.gs terbaru (kontrak v2 dengan aksi gift_*).
+    // Saat menguji, ganti ke deployment UJI di salinan lokal; jangan memakai backend live untuk percobaan.
+    // tools/test-real-backend.mjs menolak URL yang sama dengan URL di Web.html.
+    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbx04C-nMFiQlT_toNNFgUHvE4Bg-2dloNo4pxbZKM-keCfrAS6y0saJAwqbfgiedNTG2w/exec';
+    const TOKEN_KEY = 'gift_admin_token';
+    const TIMEOUT_MS = 15000;
+    const PROOF_TTL_MS = 60000;
+    const MIMES = ['image/jpeg', 'image/png', 'image/webp'];
+    const STATUSES = ['Pending', 'Verified', 'Rejected'];
+
+    let token = null;
+    let items = [];
+    let nextBefore = null; // cursor halaman berikutnya dari gift_list (null = semua sudah dimuat)
+    let busy = false;
+    let proofUrl = null;
+    let proofTimer = null;
+
+    const $ = id => document.getElementById(id);
+
+    function el(tag, cls, text) {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined && text !== null) e.textContent = String(text);
+        return e;
+    }
+
+    function setStatus(text, focus) {
+        const s = $('status');
+        s.textContent = text || '';
+        if (focus && text) s.focus();
+    }
+
+    async function api(payload) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+        try {
+            const res = await fetch(APPS_SCRIPT_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify(payload),
+                signal: ctrl.signal,
+                credentials: 'omit',
+                referrerPolicy: 'no-referrer'
+            });
+            let data = null;
+            try { data = await res.json(); } catch (e) { data = null; }
+            if (!data || typeof data !== 'object') return { ok: false, error: 'Respons server tidak valid.' };
+            return data;
+        } catch (e) {
+            return { ok: false, error: e && e.name === 'AbortError' ? 'Waktu habis. Coba lagi.' : 'Gagal terhubung. Coba lagi.' };
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    function rupiah(n) {
+        if (n === null || n === undefined || n === '' || !isFinite(Number(n))) return '-';
+        return 'Rp ' + new Intl.NumberFormat('id-ID').format(Number(n));
+    }
+
+    function fmtTime(iso) {
+        if (!iso) return '-';
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return '-';
+        return d.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' }) + ' WIB';
+    }
+
+    function badgeClass(status) {
+        if (status === 'Verified') return 'bg-green-100 text-green-900';
+        if (status === 'Rejected') return 'bg-red-100 text-red-900';
+        return 'bg-yellow-100 text-yellow-900';
+    }
+
+    function field(label, value) {
+        const wrap = el('div', 'text-sm');
+        wrap.appendChild(el('span', 'text-stone', label + ': '));
+        wrap.appendChild(el('span', 'break-words', value));
+        return wrap;
+    }
+
+    function render() {
+        const filter = $('filter').value;
+        const counts = { Pending: 0, Verified: 0, Rejected: 0 };
+        items.forEach(it => { if (counts[it.status] !== undefined) counts[it.status]++; });
+        $('counts').textContent = 'Pending: ' + counts.Pending + ' | Verified: ' + counts.Verified + ' | Rejected: ' + counts.Rejected + ' | Total: ' + items.length + (nextBefore ? ' (data lebih lama belum dimuat)' : '');
+        const list = $('rows');
+        list.textContent = '';
+        const shown = items.filter(it => filter === 'all' || it.status === filter);
+        $('empty').hidden = shown.length > 0;
+        $('more').hidden = !nextBefore;
+        shown.forEach(it => {
+            const li = el('li', 'border border-line bg-white p-4 space-y-2 min-w-0');
+            li.setAttribute('data-row', '');
+            li.setAttribute('data-id', String(it.id));
+            const head = el('div', 'flex items-start justify-between gap-2');
+            head.appendChild(el('strong', 'break-words min-w-0', it.name));
+            const badge = el('span', 'px-2 py-1 text-xs shrink-0 ' + badgeClass(it.status), it.status);
+            badge.setAttribute('data-status', '');
+            head.appendChild(badge);
+            li.appendChild(head);
+            if (it.possibleDuplicate === true) {
+                const dup = el('span', 'inline-block px-2 py-1 text-xs border border-ink text-ink', 'Kemungkinan duplikat');
+                dup.setAttribute('data-dup', '');
+                li.appendChild(dup);
+            }
+            li.appendChild(field('Tamu', it.guest || '-'));
+            li.appendChild(field('Metode', (it.methodLabel || it.method || '-') + (it.accountMasked ? ' ' + it.accountMasked : '')));
+            li.appendChild(field('Nominal', rupiah(it.amount)));
+            li.appendChild(field('Referensi', it.reference || '-'));
+            li.appendChild(field('Dikirim', fmtTime(it.createdAt)));
+            li.appendChild(field('Ditinjau oleh', (it.reviewer || '-') + (it.statusAt ? ' (' + fmtTime(it.statusAt) + ')' : '')));
+            const actions = el('div', 'flex flex-wrap gap-2 pt-2');
+            STATUSES.forEach(st => {
+                if (st === it.status) return;
+                const b = el('button', 'min-h-[44px] border border-ink text-ink text-[11px] uppercase tracking-[0.2em] px-4 disabled:opacity-50', st === 'Pending' ? 'Kembali ke Pending' : st);
+                b.type = 'button';
+                b.setAttribute('data-action', st);
+                b.disabled = busy;
+                b.addEventListener('click', () => changeStatus(it.id, st));
+                actions.appendChild(b);
+            });
+            if (it.hasProof) {
+                const p = el('button', 'min-h-[44px] border border-ink text-ink text-[11px] uppercase tracking-[0.2em] px-4 disabled:opacity-50', 'Lihat bukti');
+                p.type = 'button';
+                p.setAttribute('data-proof', '');
+                p.disabled = busy;
+                p.addEventListener('click', () => showProof(it.id));
+                actions.appendChild(p);
+            }
+            li.appendChild(actions);
+            list.appendChild(li);
+        });
+    }
+
+    function setBusy(v) {
+        busy = v;
+        document.querySelectorAll('#rows button, #refresh, #more').forEach(b => { b.disabled = v; });
+    }
+
+    function showLoggedIn(v) {
+        $('login-panel').hidden = v;
+        $('list-panel').hidden = !v;
+        $('logout').hidden = !v;
+    }
+
+    function clearSession() {
+        token = null;
+        items = [];
+        nextBefore = null;
+        try { sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* abaikan */ }
+        closeProof();
+        $('rows').textContent = '';
+        $('counts').textContent = '';
+        $('token').value = '';
+        showLoggedIn(false);
+    }
+
+    async function loadList(isLogin) {
+        if (!token || busy) return;
+        setBusy(true);
+        setStatus('Memuat data...');
+        const d = await api({ action: 'gift_list', token: token });
+        setBusy(false);
+        if (!d.ok || !Array.isArray(d.items)) {
+            const throttled = d.error === 'Terlalu banyak percobaan.';
+            const msg = isLogin ? (throttled ? d.error : 'Akses ditolak.') : (d.error || 'Gagal memuat data.');
+            if (isLogin || d.error === 'Akses ditolak.') clearSession();
+            items = [];
+            nextBefore = null;
+            render();
+            setStatus(msg, true);
+            return;
+        }
+        items = d.items;
+        nextBefore = d.hasMore === true && d.nextBefore ? String(d.nextBefore) : null;
+        showLoggedIn(true);
+        render();
+        setStatus('Data dimuat: ' + items.length + ' konfirmasi.' + (typeof d.admin === 'string' && d.admin && d.admin !== 'legacy' ? ' Masuk sebagai ' + d.admin + '.' : ''));
+    }
+
+    async function loadMore() {
+        if (!token || busy || !nextBefore) return;
+        setBusy(true);
+        setStatus('Memuat data lebih lama...');
+        const d = await api({ action: 'gift_list', token: token, before: nextBefore });
+        setBusy(false);
+        if (!d.ok || !Array.isArray(d.items)) {
+            if (d.error === 'Akses ditolak.') clearSession();
+            render();
+            setStatus(d.error || 'Gagal memuat data.', true);
+            return;
+        }
+        const seen = new Set(items.map(x => String(x.id)));
+        d.items.forEach(x => { if (!seen.has(String(x.id))) items.push(x); });
+        nextBefore = d.hasMore === true && d.nextBefore ? String(d.nextBefore) : null;
+        render();
+        setStatus('Data dimuat: ' + items.length + ' konfirmasi.');
+    }
+
+    async function changeStatus(id, status) {
+        if (busy || !token) return;
+        if (!window.confirm('Ubah status menjadi ' + status + '? Ini hanya catatan peninjauan manual.')) return;
+        const reviewer = $('reviewer').value.trim().slice(0, 30);
+        setBusy(true);
+        setStatus('Menyimpan...');
+        const payload = { action: 'gift_status', id: id, status: status, token: token };
+        if (reviewer) payload.reviewer = reviewer;
+        const d = await api(payload);
+        setBusy(false);
+        if (!d.ok) {
+            render();
+            setStatus(d.error || 'Gagal mengubah status.', true);
+            return;
+        }
+        const it = items.find(x => String(x.id) === String(id));
+        if (it) {
+            it.status = d.status || status;
+            // Pakai nilai yang benar-benar ditetapkan server; label ketikan hanya cadangan untuk backend lama.
+            it.statusAt = typeof d.statusAt === 'string' && d.statusAt ? d.statusAt : new Date().toISOString();
+            it.reviewer = typeof d.reviewer === 'string' ? d.reviewer : reviewer;
+        }
+        render();
+        setStatus('Status diperbarui menjadi ' + (d.status || status) + '.');
+    }
+
+    function closeProof() {
+        clearTimeout(proofTimer);
+        proofTimer = null;
+        if (proofUrl) { URL.revokeObjectURL(proofUrl); proofUrl = null; }
+        $('proof-img').removeAttribute('src');
+        $('proof-modal').hidden = true;
+    }
+
+    async function showProof(id) {
+        if (busy || !token) return;
+        setBusy(true);
+        setStatus('Memuat bukti...');
+        const d = await api({ action: 'gift_proof', id: id, token: token });
+        setBusy(false);
+        if (!d.ok || typeof d.data !== 'string' || MIMES.indexOf(d.mime) === -1) {
+            setStatus(d.ok ? 'Bukti tidak valid.' : (d.error || 'Bukti tidak tersedia.'), true);
+            return;
+        }
+        let blob;
+        try {
+            const bin = atob(d.data);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            blob = new Blob([bytes], { type: d.mime });
+        } catch (e) {
+            setStatus('Bukti tidak valid.', true);
+            return;
+        }
+        closeProof();
+        proofUrl = URL.createObjectURL(blob);
+        $('proof-img').src = proofUrl;
+        $('proof-modal').hidden = false;
+        $('proof-close').focus();
+        proofTimer = setTimeout(closeProof, PROOF_TTL_MS);
+        setStatus('');
+    }
+
+    $('login-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const t = $('token').value.trim();
+        if (!t) { setStatus('Masukkan token admin.', true); return; }
+        token = t;
+        if ($('remember').checked) {
+            try { sessionStorage.setItem(TOKEN_KEY, t); } catch (err) { /* abaikan */ }
+        }
+        $('token').value = '';
+        loadList(true);
+    });
+    $('logout').addEventListener('click', () => { clearSession(); setStatus('Anda telah keluar.'); });
+    $('refresh').addEventListener('click', () => loadList(false));
+    $('more').addEventListener('click', loadMore);
+    $('filter').addEventListener('change', render);
+    $('proof-close').addEventListener('click', closeProof);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('proof-modal').hidden) closeProof(); });
+
+    try {
+        const saved = sessionStorage.getItem(TOKEN_KEY);
+        if (saved) { token = saved; loadList(true); }
+    } catch (e) { /* abaikan */ }
+</script>
+</body>
+</html>

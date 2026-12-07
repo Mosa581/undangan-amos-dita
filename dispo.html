@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Disposable Cam — Amos &amp; Dita</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #FAF7F2; color: #3A2D2A; margin: 0; padding: 18px; }
+    .wrap { max-width: 520px; margin: 0 auto; }
+    .card { background: #fff; border: 1px solid rgba(200,169,110,.3); border-radius: 16px; padding: 18px; box-shadow: 0 6px 20px rgba(58,45,42,.05); margin-bottom: 16px; }
+    h1 { font-size: 24px; margin: 0 0 6px; color: #6E3B46; }
+    .sub { font-size: 13px; color: #6b5b56; margin: 0 0 14px; line-height: 1.5; }
+    label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+    input[type="text"], input[type="file"] { width: 100%; font-size: 14px; margin-bottom: 12px; }
+    input[type="text"] { padding: 10px 12px; border: 1px solid #d6cfc7; border-radius: 10px; }
+    .film-preview { filter: contrast(1.06) saturate(0.92) sepia(0.18); border-radius: 12px; width: 100%; display: none; margin-top: 8px; }
+    button { width: 100%; margin-top: 10px; padding: 12px 16px; border: 0; border-radius: 999px; background: #A68646; color: #fff; font-weight: 600; font-size: 14px; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .status { font-size: 12px; color: #6b5b56; margin-top: 10px; min-height: 18px; }
+    .gallery-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .photo-item { background: #FAF7F2; border-radius: 12px; overflow: hidden; border: 1px solid rgba(200,169,110,.25); }
+    .photo-item img { width: 100%; height: 150px; object-fit: cover; filter: contrast(1.06) saturate(0.92) sepia(0.18); display: block; }
+    .photo-cap { padding: 7px 9px; font-size: 11px; color: #3A2D2A; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Disposable Cam</h1>
+      <p class="sub">Jepret momen seru hari ini dari HP-mu (maks. <strong>4 foto</strong> per perangkat) dan lihat hasil jepretan tamu lainnya di bawah.</p>
+
+      <label for="guest-input">Nama Kamu</label>
+      <input id="guest-input" type="text" maxlength="50" placeholder="Contoh: Budi / Keluarga Siregar" />
+
+      <label for="cam-input">Ambil Foto atau Pilih dari Galeri HP</label>
+      <input id="cam-input" type="file" accept="image/*" />
+
+      <canvas id="canvas" class="film-preview"></canvas>
+      <button id="upload-btn" type="button" disabled>Kirim ke Roll Tamu</button>
+      <div id="status" class="status"></div>
+    </div>
+
+    <div class="card">
+      <h2 style="font-size:18px; margin:0 0 10px; color:#6E3B46;">Hasil Foto Tamu</h2>
+      <div id="gallery-list" class="gallery-grid">
+        <p class="sub">Memuat foto...</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CAM_SCRIPT_URL = "https://script.google.com/macros/s/AKfycby99S4cHT3cOfrVdAy3kXGhgdJlhjSjf6DhjZwfTTQezpqnS8rdPW7F_j-c59Xcvv8c/exec";
+    const MAX_SHOTS = 4;
+    const STORAGE_KEY = "amos_dita_cam_shots";
+
+    const params = new URLSearchParams(window.location.search);
+    const guestInput = document.getElementById("guest-input");
+    if (params.get("to")) guestInput.value = params.get("to").slice(0, 50);
+
+    const camInput = document.getElementById("cam-input");
+    const canvas = document.getElementById("canvas");
+    const uploadBtn = document.getElementById("upload-btn");
+    const statusEl = document.getElementById("status");
+    const galleryList = document.getElementById("gallery-list");
+    let compressedDataUrl = "";
+
+    function getShots() {
+      return parseInt(localStorage.getItem(STORAGE_KEY) || "0", 10) || 0;
+    }
+
+    function updateQuotaText() {
+      const left = Math.max(0, MAX_SHOTS - getShots());
+      if (left <= 0) {
+        camInput.disabled = true;
+        uploadBtn.disabled = true;
+        statusEl.textContent = "Roll film di HP ini sudah penuh (4/4). Terima kasih sudah memotret!";
+      } else {
+        statusEl.textContent = `Sisa jepretan di HP ini: ${left} dari ${MAX_SHOTS}.`;
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s || "").replace(/[&<>'"]/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[m]));
+    }
+
+    // Hanya URL https yang dipakai sebagai sumber gambar.
+    function isHttpsUrl(u) {
+      try { return new URL(String(u)).protocol === "https:"; } catch (e) { return false; }
+    }
+
+    async function loadGallery() {
+      try {
+        const res = await fetch(CAM_SCRIPT_URL);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        const photos = data && data.ok && Array.isArray(data.photos) ? data.photos.filter(p => p && isHttpsUrl(p.url)) : [];
+        if (photos.length === 0) {
+          galleryList.innerHTML = '<p class="sub" style="grid-column:1/-1;">Belum ada foto masuk. Jadilah yang pertama memotret!</p>';
+          return;
+        }
+        galleryList.innerHTML = photos.map(p => `
+          <div class="photo-item">
+            <img src="${escapeHtml(p.url)}" alt="Foto oleh ${escapeHtml(p.nama)}" loading="lazy" />
+            <div class="photo-cap">Oleh: ${escapeHtml(p.nama)}</div>
+          </div>
+        `).join("");
+      } catch (e) {
+        galleryList.innerHTML = '<p class="sub" style="grid-column:1/-1;">Galeri belum dapat dimuat saat ini.</p>';
+      }
+    }
+
+    camInput.addEventListener("change", () => {
+      const file = camInput.files && camInput.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxW = 960;
+          const scale = img.width > maxW ? maxW / img.width : 1;
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+
+          const ctx = canvas.getContext("2d");
+          // Efek film dibakar ke gambar bila canvas mendukung ctx.filter; bila tidak, hanya pratinjau yang difilter (CSS).
+          const hasCtxFilter = "filter" in ctx;
+          if (hasCtxFilter) ctx.filter = "contrast(1.06) saturate(0.92) sepia(0.18)";
+          canvas.style.filter = hasCtxFilter ? "none" : "";
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          canvas.style.display = "block";
+
+          compressedDataUrl = canvas.toDataURL("image/jpeg", 0.72);
+          uploadBtn.disabled = false;
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    uploadBtn.addEventListener("click", async () => {
+      if (!compressedDataUrl || getShots() >= MAX_SHOTS) return;
+      uploadBtn.disabled = true;
+      statusEl.textContent = "Mengirim foto...";
+
+      try {
+        const res = await fetch(CAM_SCRIPT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            name: guestInput.value.trim() || "Tamu",
+            imageBase64: compressedDataUrl
+          })
+        });
+        if (!res.ok) throw new Error("Server sedang bermasalah (kode " + res.status + "). Coba lagi nanti.");
+        let body = null;
+        try { body = await res.json(); } catch (parseErr) { body = null; }
+        if (!body) throw new Error("Respons server tidak dikenali. Coba lagi nanti.");
+        if (!body.ok) throw new Error(body.error || "Gagal mengunggah");
+
+        localStorage.setItem(STORAGE_KEY, String(getShots() + 1));
+        compressedDataUrl = "";
+        camInput.value = "";
+        canvas.style.display = "none";
+        updateQuotaText();
+        statusEl.textContent += " Foto berhasil masuk ke galeri!";
+        loadGallery();
+      } catch (err) {
+        uploadBtn.disabled = false;
+        statusEl.textContent = "Gagal mengirim foto: " + err.message;
+      }
+    });
+
+    updateQuotaText();
+    loadGallery();
+  </script>
+</body>
+</html>

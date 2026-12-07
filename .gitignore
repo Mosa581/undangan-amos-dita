@@ -1,0 +1,7 @@
+node_modules/
+guests*.csv
+!tools/guests.sample.csv
+links*.csv
+.env
+*.local
+dist/

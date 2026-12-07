@@ -1,0 +1,28 @@
+# Placeholders only. Set these in Apps Script > Project Settings > Script properties.
+# Never put real values in this file or commit them.
+
+# Admin token for stats/export/moderate and gift_list/gift_status/gift_proof.
+# Long random string. Use a DIFFERENT value for the test and production deployments.
+ADMIN_TOKEN=
+
+# Named admin tokens, stored HASHED. One-line JSON object {"label":"hash"}; label 1..30 chars of A-Za-z0-9 space . _ -.
+# Create a token with: node tools/hash-admin-token.mjs generate, then hash it with tools/hash-admin-token.mjs (ADMIN_TOKEN_PLAIN env or stdin).
+# Tokens must be random and at least 32 characters. Preferred over ADMIN_TOKEN for anything beyond isolated testing.
+ADMIN_TOKEN_HASHES=
+
+# Optional. Name of the RSVP tab if it is not called RSVP (for example Sheet1). Empty means RSVP.
+SHEET_NAME=
+# ID of the Google Sheet that stores RSVPs and gifts (the part of the sheet URL between /d/ and /edit).
+# For the test deployment use the ID of the COPY of the sheet.
+SHEET_ID=
+
+# Optional. ID of a PRIVATE Drive folder for transfer proof images.
+# If empty, the script creates "Gift proofs (private)" once and stores its id here.
+GIFT_PROOF_FOLDER_ID=
+
+# Optional. Set to the word false to turn gift confirmation off (gift_submit is refused and
+# "gift" disappears from meta.features). Any other value or unset means enabled.
+GIFT_ENABLED=
+# Optional. Days after Verified/Rejected before gift_purge may trash a proof file (integer 1..3650).
+# Unset or invalid means 90. 90 is a proposal only, the owners decide the final period.
+GIFT_PROOF_RETENTION_DAYS=

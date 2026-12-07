@@ -1,0 +1,16 @@
+{
+    "name":  "undangan-amos-dita",
+    "private":  true,
+    "scripts":  {
+                    "build:css":  "tailwindcss -i ./src/input.css -o ./assets/css/tailwind.css --minify",
+                    "watch:css":  "tailwindcss -i ./src/input.css -o ./assets/css/tailwind.css --watch",
+                    "test":  "node --test \"tests/backend/*.test.mjs\" \"tests/tools/*.test.mjs\"",
+                    "build:seo":  "node tools/apply-site-url.mjs",
+                    "check:prod":  "node tools/apply-site-url.mjs --check --production",
+                    "build:dist": "node tools/build-dist.mjs",
+                    "build:og":  "node tools/og/render.mjs"
+                },
+    "devDependencies":  {
+                            "tailwindcss":  "^3.4.17"
+                        }
+}
